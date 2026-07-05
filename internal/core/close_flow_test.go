@@ -8,13 +8,64 @@ import (
 )
 
 type fakeAdo struct {
-	validateOK bool
-	updateErr  error
+	validateOK  bool
+	validateErr error
+	updateErr   error
+	updateCalls int
 }
 
-func (f *fakeAdo) ValidateWorkItem(_ context.Context, _ int) (bool, error) { return f.validateOK, nil }
+func (f *fakeAdo) ValidateWorkItem(_ context.Context, _ int) (bool, error) {
+	return f.validateOK, f.validateErr
+}
 func (f *fakeAdo) UpdateTimeFields(_ context.Context, _ int, _ float64, _ float64) error {
+	f.updateCalls++
 	return f.updateErr
+}
+
+func TestCloseTaskDoesNotLinkWhenValidationReturnsFalse(t *testing.T) {
+	id := 3001
+	svc := NewTaskService(&Task{
+		Title:     "Link fail - not found",
+		Estimate:  time.Hour,
+		StartedAt: time.Date(2026, 7, 5, 9, 0, 0, 0, time.UTC),
+	})
+	ado := &fakeAdo{validateOK: false}
+
+	link := id
+	_, err := svc.CloseTask(context.Background(), ado, time.Date(2026, 7, 5, 10, 0, 0, 0, time.UTC), &link)
+	if err == nil {
+		t.Fatalf("expected error when validation returns false")
+	}
+	// active task should remain
+	if svc.active == nil {
+		t.Fatalf("expected active task to remain when validation fails")
+	}
+	if ado.updateCalls != 0 {
+		t.Fatalf("expected UpdateTimeFields not to be called when validation fails, got %d", ado.updateCalls)
+	}
+}
+
+func TestCloseTaskDoesNotLinkWhenValidationErrors(t *testing.T) {
+	id := 3002
+	svc := NewTaskService(&Task{
+		Title:     "Link fail - error",
+		Estimate:  time.Hour,
+		StartedAt: time.Date(2026, 7, 5, 9, 0, 0, 0, time.UTC),
+	})
+	ado := &fakeAdo{validateErr: errors.New("service unreachable")}
+
+	link := id
+	_, err := svc.CloseTask(context.Background(), ado, time.Date(2026, 7, 5, 10, 0, 0, 0, time.UTC), &link)
+	if err == nil {
+		t.Fatalf("expected error when validation errors out")
+	}
+	// active task should remain
+	if svc.active == nil {
+		t.Fatalf("expected active task to remain when validation errors")
+	}
+	if ado.updateCalls != 0 {
+		t.Fatalf("expected UpdateTimeFields not to be called when validation errors, got %d", ado.updateCalls)
+	}
 }
 
 func TestCloseTaskUpdatesAdoWhenLinked(t *testing.T) {
